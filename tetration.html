@@ -1,0 +1,323 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <title>Complex Tetration Viewer - Precision & Shift Speed</title>
+    <style>
+        body {
+            margin: 0;
+            background-color: #000;
+            overflow: hidden;
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            height: 100vh;
+            font-family: sans-serif;
+        }
+        #canvas-container {
+            position: relative;
+            width: 85vmin;
+            height: 85vmin;
+            cursor: crosshair;
+        }
+        canvas {
+            background-color: #000;
+            border: 1px solid #333;
+            width: 100%;
+            height: 100%;
+            display: block;
+        }
+        .controls-wrapper {
+            width: 85vmin;
+            margin-top: 15px;
+            display: flex;
+            flex-direction: column;
+            gap: 12px;
+        }
+        .slider-container {
+            display: flex;
+            align-items: center;
+            gap: 15px;
+            color: #888;
+            font-size: 13px;
+        }
+        input[type=range] {
+            flex-grow: 1;
+            appearance: none;
+            background: #222;
+            height: 6px;
+            border-radius: 3px;
+            outline: none;
+        }
+        input[type=range]::-webkit-slider-thumb {
+            -webkit-appearance: none;
+            width: 16px;
+            height: 16px;
+            border-radius: 50%;
+            background: #00FFCC;
+            cursor: pointer;
+            box-shadow: 0 0 8px #00FFCC;
+        }
+        .value-display {
+            color: #00FFCC;
+            font-weight: bold;
+            min-width: 90px;
+            text-align: right;
+        }
+        .btn-container {
+            display: flex;
+            gap: 15px;
+        }
+        .btn {
+            width: 24px;
+            height: 24px;
+            border-radius: 50%;
+            border: none;
+            cursor: pointer;
+            outline: none;
+            transition: transform 0.1s;
+        }
+        .btn:hover { transform: scale(1.15); }
+        .btn-zoom { background-color: #00FFCC; box-shadow: 0 0 10px #00FFCC; }
+        .btn-zoom:hover { box-shadow: 0 0 20px #00FFCC, 0 0 30px #00FFCC; }
+        .btn-reset { background-color: #FF3366; box-shadow: 0 0 10px #FF3366; }
+        .btn-reset:hover { box-shadow: 0 0 20px #FF3366, 0 0 30px #FF3366; }
+    </style>
+</head>
+<body>
+
+<div id="canvas-container">
+    <canvas id="plotCanvas"></canvas>
+</div>
+
+<div class="controls-wrapper">
+    <div class="slider-container">
+        <span>-100i</span>
+        <input type="range" id="imagSlider" min="-100" max="100" step="0.001" value="1">
+        <span>100i</span>
+        <span class="value-display" id="valDisplay">c = 1.000i</span>
+    </div>
+    
+    <div class="btn-container">
+        <button class="btn btn-zoom" id="zoomBtn" title="Zoom to Limit"></button>
+        <button class="btn btn-reset" id="resetBtn" title="Reset View"></button>
+    </div>
+</div>
+
+<script>
+    const canvas = document.getElementById('plotCanvas');
+    const ctx = canvas.getContext('2d');
+    const slider = document.getElementById('imagSlider');
+    const valDisplay = document.getElementById('valDisplay');
+
+    const iterations = 10000;
+    let points = [];
+    let limitX = 0, limitY = 0;
+
+    const initXMin = -2.5, initXMax = 2.5;
+    const initYMin = -2.5, initYMax = 2.5;
+    let xMin = initXMin, xMax = initXMax;
+    let yMin = initYMin, yMax = initYMax;
+
+    let isDragging = false, startX, startY;
+    let aniId = null;
+
+    function complexLog(re, im) {
+        let r = Math.hypot(re, im);
+        let theta = Math.atan2(im, re);
+        return { re: Math.log(r), im: theta };
+    }
+
+    function complexExp(re, im) {
+        let expR = Math.exp(re);
+        return { re: expR * Math.cos(im), im: expR * Math.sin(im) };
+    }
+
+    function complexMul(r1, i1, r2, i2) {
+        return { re: r1 * r2 - i1 * i2, im: r1 * i2 + i1 * r2 };
+    }
+
+    function calculateTetration() {
+        points = [];
+        let cIm = parseFloat(slider.value);
+        let cRe = 0; 
+        
+        valDisplay.textContent = `c = ${cIm.toFixed(3)}i`;
+
+        let zRe = cRe, zIm = cIm;
+        points.push({re: zRe, im: zIm});
+
+        let lnC = complexLog(cRe, cIm);
+
+        for(let i = 1; i < iterations; i++) {
+            let z_lnC = complexMul(zRe, zIm, lnC.re, lnC.im);
+            let nextZ = complexExp(z_lnC.re, z_lnC.im);
+            zRe = nextZ.re;
+            zIm = nextZ.im;
+            
+            if (isNaN(zRe) || isNaN(zIm) || Math.abs(zRe) > 1e10 || Math.abs(zIm) > 1e10) {
+                break;
+            }
+            points.push({re: zRe, im: zIm});
+        }
+        limitX = points[points.length-1].re;
+        limitY = points[points.length-1].im;
+    }
+
+    function resize() {
+        const size = Math.min(canvas.clientWidth, canvas.clientHeight);
+        canvas.width = size;
+        canvas.height = size;
+        draw();
+    }
+
+    function toScreen(re, im) {
+        let x = ((re - xMin) / (xMax - xMin)) * canvas.width;
+        let y = canvas.height - ((im - yMin) / (yMax - yMin)) * canvas.height;
+        return {x, y};
+    }
+
+    function toData(x, y) {
+        let re = xMin + (x / canvas.width) * (xMax - xMin);
+        let im = yMin + ((canvas.height - y) / canvas.height) * (yMax - yMin);
+        return {re, im};
+    }
+
+    function draw() {
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+        ctx.strokeStyle = '#222222';
+        ctx.lineWidth = .5;
+        let origin = toScreen(0, 0);
+        ctx.beginPath(); ctx.moveTo(0, origin.y); ctx.lineTo(canvas.width, origin.y); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(origin.x, 0); ctx.lineTo(origin.x, canvas.height); ctx.stroke();
+
+        if (points.length < 2) return;
+
+        ctx.strokeStyle = 'rgba(255,255,255,0.45)';
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        let p0 = toScreen(points[0].re, points[0].im);
+        ctx.moveTo(p0.x, p0.y);
+        for(let i=1; i<points.length; i++) {
+            let p = toScreen(points[i].re, points[i].im);
+            ctx.lineTo(p.x, p.y);
+        }
+        ctx.stroke();
+
+        let currentRange = xMax - xMin;
+        let markerSize = Math.max(0.8, Math.min(10, 1.8 / currentRange)); // 1.8
+
+        ctx.fillStyle = '#FFFFFF';
+        for(let i=0; i<points.length; i++) {
+            let p = toScreen(points[i].re, points[i].im);
+            if(p.x >= 0 && p.x <= canvas.width && p.y >= 0 && p.y <= canvas.height) {
+                ctx.beginPath(); ctx.arc(p.x, p.y, markerSize, 0, 2*Math.PI); ctx.fill();
+            }
+        }
+
+        let pLimit = toScreen(limitX, limitY);
+        ctx.fillStyle = '#FFCC00';
+        ctx.beginPath(); ctx.arc(pLimit.x, pLimit.y, 4, 0, 2*Math.PI); ctx.fill();
+    }
+
+    canvas.addEventListener('mousedown', (e) => {
+        if(aniId) cancelAnimationFrame(aniId);
+        aniId = null;
+        isDragging = true;
+        startX = e.clientX; startY = e.clientY;
+    });
+
+    canvas.addEventListener('mousemove', (e) => {
+        if (!isDragging) return;
+        let dx = e.clientX - startX; let dy = e.clientY - startY;
+        startX = e.clientX; startY = e.clientY;
+        let factor = (xMax - xMin) / canvas.width;
+        xMin -= dx * factor; xMax -= dx * factor;
+        yMin += dy * factor; yMax += dy * factor;
+        draw();
+    });
+
+    window.addEventListener('mouseup', () => isDragging = false);
+
+    canvas.addEventListener('wheel', (e) => {
+        if(aniId) cancelAnimationFrame(aniId);
+        aniId = null;
+        e.preventDefault();
+        let rect = canvas.getBoundingClientRect();
+        let mousePos = toData(e.clientX - rect.left, e.clientY - rect.top);
+        let scale = e.deltaY < 0 ? 0.82 : 1.22;
+        xMin = mousePos.re + (xMin - mousePos.re) * scale;
+        xMax = mousePos.re + (xMax - mousePos.re) * scale;
+        yMin = mousePos.im + (yMin - mousePos.im) * scale;
+        yMax = mousePos.im + (yMax - mousePos.im) * scale;
+        draw();
+    }, {passive: false});
+
+    slider.addEventListener('input', () => {
+        if(aniId) cancelAnimationFrame(aniId);
+        aniId = null;
+        calculateTetration();
+        draw();
+    });
+
+    // ⭐ [수정] Shift 키 상태 감지 기반의 가변 스텝 감지 로직
+    window.addEventListener('keydown', (e) => {
+        if (['ArrowUp', 'ArrowRight', 'ArrowDown', 'ArrowLeft'].includes(e.key)) {
+            e.preventDefault(); 
+            
+            if(aniId) cancelAnimationFrame(aniId);
+            aniId = null;
+
+            let curVal = parseFloat(slider.value);
+            
+            // 🚀 Shift 키가 눌려있으면 0.01, 아니면 0.001 단위 적용!
+            let step = e.shiftKey ? 0.01 : 0.001; 
+
+            if (e.key === 'ArrowUp' || e.key === 'ArrowRight') {
+                slider.value = Math.min(100, curVal + step);
+            } else if (e.key === 'ArrowDown' || e.key === 'ArrowLeft') {
+                slider.value = Math.max(-100, curVal - step);
+            }
+
+            calculateTetration();
+            draw();
+        }
+    });
+
+    document.getElementById('zoomBtn').addEventListener('click', () => {
+        if(aniId) cancelAnimationFrame(aniId);
+        let frame = 0;
+        const maxFrames = 900; 
+        const startWidth = xMax - xMin;
+        const targetWidth = 1e-11;   
+        const zoomRatioPerFrame = Math.pow(targetWidth / startWidth, 1 / maxFrames);
+
+        function tick() {
+            if(frame >= maxFrames) { aniId = null; return; }
+            let w = startWidth * Math.pow(zoomRatioPerFrame, frame);
+            xMin = limitX - w/2; xMax = limitX + w/2;
+            yMin = limitY - w/2; yMax = limitY + w/2;
+            draw();
+            frame++;
+            aniId = requestAnimationFrame(tick);
+        }
+        tick();
+    });
+
+    document.getElementById('resetBtn').addEventListener('click', () => {
+        if(aniId) cancelAnimationFrame(aniId);
+        aniId = null;
+        xMin = initXMin; xMax = initXMax;
+        yMin = initYMin; yMax = initYMax;
+        draw();
+    });
+
+    window.addEventListener('resize', resize);
+    
+    calculateTetration();
+    resize();
+</script>
+</body>
+</html>
